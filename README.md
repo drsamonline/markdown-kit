@@ -1,5 +1,11 @@
 # markdown-kit
 
+<!-- visual:start -->
+<p align="center">
+  <img src="assets/readme/card.svg" alt="markdown-kit — Markdown to HTML with a streaming reveal: render what is finished and hold back what could still change, so model output never flashes a broken parse." width="100%">
+</p>
+<!-- visual:end -->
+
 [![live](https://img.shields.io/badge/live-online-22c55e)](https://drsamonline.github.io/markdown-kit/)
 [![test](https://github.com/drsamonline/markdown-kit/actions/workflows/test.yml/badge.svg)](https://github.com/drsamonline/markdown-kit/actions/workflows/test.yml)
 [![License: PolyForm Noncommercial 1.0.0](https://img.shields.io/badge/license-PolyForm%20Noncommercial%201.0.0-blue)](LICENSE)
