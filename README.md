@@ -45,6 +45,10 @@ s.done();                                     // render the finished buffer, the
   headings growing to 2.5×, chat at 14px with headings barely larger, and the heading room
   curve
 - **`Md.toDom(src)`** — a guarded DOM helper, `null` in Node
+- **`Md.fromHtml(html)`** — the way IN: headings, paragraphs, bold/italic/strike, links and
+  images (unsafe URLs become text), nested lists, tables, blockquotes, code fences with their
+  language, and entity decoding. `script`, `style`, `nav`, `footer`, forms and comments are
+  dropped by tag — a note that keeps the cookie banner is not a note
 
 The streaming model and both type scales are ported from [lobe-mygo](https://github.com/lobehub/lobe-mygo)
 `pkg/markdown` (MIT), which delegates parsing to MyGo's own CommonMark renderer. The parser
@@ -55,7 +59,7 @@ and the kits cannot have dependencies.
 
 ```
 node test-node.js
-92 passed, 0 failed
+123 passed, 0 failed
 ```
 
 The tests cover every block and inline construct, the sanitiser (a `javascript:` link and a

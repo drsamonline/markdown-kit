@@ -26,7 +26,7 @@
   else root.Md = factory();
 })(typeof globalThis !== "undefined" ? globalThis : this, function () {
   "use strict";
-  var Md = { version: "1.0.0" };
+  var Md = { version: "1.1.0" };
 
   /* ---------- escaping ---------- */
   var ESC = { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" };
@@ -402,6 +402,260 @@
         return { html: html, complete: true };
       }
     };
+  };
+
+
+  /* ---------- ingest: HTML → Markdown ---------- */
+  /* The kit owned the way OUT of markdown and not the way IN, so every consumer
+     that had to read a page (knowledge's ingest, a docx-to-markdown script, a
+     pasted email) grew its own half-parser. This is the way in.
+     
+     What it is not: a browser. There is no DOM here, so the tags are matched with
+     a scanner that understands quotes, comments and raw-text elements, and a
+     document it cannot parse is returned as escaped text rather than as something
+     that silently loses half a page. Scripts, styles, forms and navigation are
+     dropped by tag, because a note that keeps the cookie banner is not a note. */
+  var DROP = /^(script|style|noscript|template|svg|iframe|object|embed|form|button|select|option|textarea|nav|footer|head|link|meta)$/i;
+  var BLOCK = /^(p|div|section|article|header|main|aside|figure|figcaption|details|summary|address|dl|dt|dd|center)$/i;
+  var VOIDTAG = /^(br|hr|img|input|meta|link|source|col|area|base|wbr)$/i;
+
+  function scanHtml(html) {
+    var out = [], i = 0, n = html.length;
+    while (i < n) {
+      var lt = html.indexOf("<", i);
+      if (lt < 0) { out.push({ t: "text", v: html.slice(i) }); break; }
+      if (lt > i) out.push({ t: "text", v: html.slice(i, lt) });
+      if (html.startsWith("<!--", lt)) {
+        var endc = html.indexOf("-->", lt + 4);
+        i = endc < 0 ? n : endc + 3;
+        continue;
+      }
+      if (html[lt + 1] === "!" || html[lt + 1] === "?") {
+        var endd = html.indexOf(">", lt);
+        i = endd < 0 ? n : endd + 1;
+        continue;
+      }
+      var j = lt + 1, quote = null;
+      while (j < n) {
+        var d = html[j];
+        if (quote) { if (d === quote) quote = null; j++; continue; }
+        if (d === '"' || d === "'") { quote = d; j++; continue; }
+        if (d === ">") { j++; break; }
+        j++;
+      }
+      var raw = html.slice(lt, j);
+      var m = raw.match(/^<\s*(\/?)\s*([a-zA-Z][\w:-]*)((?:[^>"']|"[^"]*"|'[^']*')*)\/?\s*>$/);
+      i = j;
+      if (!m) continue;
+      var name = m[2].toLowerCase();
+      out.push({ t: m[1] ? "close" : "open", name: name, attrs: m[3] || "" });
+      if (!m[1] && (name === "script" || name === "style")) {
+        var closeAt = html.toLowerCase().indexOf("</" + name, i);
+        i = closeAt < 0 ? n : closeAt;
+      }
+    }
+    return out;
+  }
+
+  function attr(attrs, key) {
+    var m = attrs.match(new RegExp("\\b" + key + "\\s*=\\s*(\"([^\"]*)\"|'([^']*)'|([^\\s>]+))", "i"));
+    if (!m) return "";
+    return (m[2] != null ? m[2] : m[3] != null ? m[3] : m[4] || "");
+  }
+
+  function decodeEntities(s) {
+    var named = { amp: "&", lt: "<", gt: ">", quot: '"', apos: "'", nbsp: " ", mdash: "—", ndash: "–", hellip: "…", rsquo: "’", lsquo: "‘", ldquo: "“", rdquo: "”" };
+    return String(s).replace(/&(#x?[0-9a-f]+|[a-z]+);/gi, function (all, body) {
+      if (body[0] === "#") {
+        var code = body[1] === "x" || body[1] === "X" ? parseInt(body.slice(2), 16) : parseInt(body.slice(1), 10);
+        return Number.isFinite(code) && code > 0 && code < 0x110000 ? String.fromCodePoint(code) : all;
+      }
+      var v = named[body.toLowerCase()];
+      return v == null ? all : v;
+    });
+  }
+
+  /* Markdown's own punctuation, escaped so ingested text stays text. */
+  function escapeMd(s) {
+    return String(s).replace(/([\\`*_[\]()#+\-.!|>])/g, "\\$1");
+  }
+
+  function fromHtml(html) {
+    var tokens = scanHtml(String(html == null ? "" : html));
+    var out = [];            // finished lines
+    var buf = "";            // inline text of the current block
+    var listStack = [];      // [{ordered, index}]
+    var quote = 0;
+    var pre = null;          // { lang, text }
+    var skip = 0;            // depth inside a dropped element
+    var table = null;        // { rows: [[cell]] }
+    var row = null, cell = null;
+    var link = null;         // { href, text }
+    var inLi = 0;
+
+    function flushLine() {
+      var line = buf.replace(/[ \t]+$/g, ""); // trailing only: leading spaces are list indent
+      buf = "";
+      if (!line) return;
+      var prefix = "> ".repeat(quote);
+      out.push((prefix + line).replace(/\s+$/g, ""));
+    }
+    function blank() {
+      flushLine();
+      if (out.length && out[out.length - 1] !== "") out.push("");
+    }
+
+    for (var i = 0; i < tokens.length; i++) {
+      var tk = tokens[i];
+      if (pre) {
+        if (tk.t === "close" && tk.name === "pre") {
+          var body = pre.text.replace(/^\n/, "").replace(/\n$/, "");
+          out.push("```" + pre.lang);
+          if (body) out.push(body);
+          out.push("```");
+          out.push("");
+          pre = null;
+          continue;
+        }
+        if (tk.t === "text") { pre.text += decodeEntities(tk.v); continue; }
+        if (tk.t === "open" && tk.name === "br") { pre.text += "\n"; continue; }
+        if (tk.t === "open" && tk.name === "code") {
+          var fcls = attr(tk.attrs, "class").match(/(?:language|lang)-([\w+#-]+)/);
+          if (fcls) pre.lang = fcls[1];
+        }
+        continue;
+      }
+      if (skip) continue;
+      if (tk.t === "text") {
+        var text = decodeEntities(tk.v).replace(/\s+/g, " ");
+        if (!text.trim()) { if (buf) buf += " "; continue; }
+        if (!buf || /\s$/.test(buf)) text = text.replace(/^\s+/, "");
+        buf += text;
+        continue;
+      }
+      var name = tk.name;
+      if (tk.t === "open" && DROP.test(name)) { skip++; continue; }
+      if (tk.t === "close" && DROP.test(name)) { skip = Math.max(0, skip - 1); continue; }
+
+      if (tk.t === "open" && name === "pre") {
+        blank();
+        var cls = attr(tk.attrs, "class").match(/(?:language|lang)-([\w+#-]+)/);
+        pre = { lang: cls ? cls[1] : "", text: "" };
+        continue;
+      }
+      if (pre && tk.t === "open" && name === "code") {
+        var ccls = attr(tk.attrs, "class").match(/(?:language|lang)-([\w+#-]+)/);
+        if (ccls) pre.lang = ccls[1];
+        continue;
+      }
+      if (tk.t === "open" && name === "code" && !pre) { buf += "`"; continue; }
+      if (tk.t === "close" && name === "code" && !pre) { buf += "`"; continue; }
+      if (tk.t === "open" && (name === "strong" || name === "b")) { buf += "**"; continue; }
+      if (tk.t === "close" && (name === "strong" || name === "b")) { buf += "**"; continue; }
+      if (tk.t === "open" && (name === "em" || name === "i")) { buf += "_"; continue; }
+      if (tk.t === "close" && (name === "em" || name === "i")) { buf += "_"; continue; }
+      if (tk.t === "open" && (name === "del" || name === "s" || name === "strike")) { buf += "~~"; continue; }
+      if (tk.t === "close" && (name === "del" || name === "s" || name === "strike")) { buf += "~~"; continue; }
+
+      if (tk.t === "open" && name === "a") { link = { href: attr(tk.attrs, "href"), at: buf.length }; continue; }
+      if (tk.t === "close" && name === "a") {
+        if (link) {
+          var label = buf.slice(link.at).trim() || link.href;
+          buf = buf.slice(0, link.at);
+          buf += safeUrl(link.href) ? "[" + label + "](" + link.href + ")" : label;
+          link = null;
+        }
+        continue;
+      }
+      if (tk.t === "open" && name === "img") {
+        var src = attr(tk.attrs, "src"), alt = attr(tk.attrs, "alt");
+        if (src && safeUrl(src)) buf += "![" + alt + "](" + src + ")";
+        else if (alt) buf += alt;
+        continue;
+      }
+      if (tk.t === "open" && /^h[1-6]$/.test(name)) {
+        blank();
+        buf += new Array(Number(name[1]) + 1).join("#") + " ";
+        continue;
+      }
+      if (tk.t === "close" && /^h[1-6]$/.test(name)) { flushLine(); out.push(""); continue; }
+      if (tk.t === "open" && name === "br") { flushLine(); continue; }
+      if (tk.t === "open" && name === "hr") { blank(); out.push("---"); out.push(""); continue; }
+      if (tk.t === "open" && name === "blockquote") { blank(); quote++; continue; }
+      if (tk.t === "close" && name === "blockquote") { flushLine(); quote = Math.max(0, quote - 1); out.push(""); continue; }
+      if (tk.t === "open" && (name === "ul" || name === "ol")) {
+        if (listStack.length) flushLine(); else blank();
+        listStack.push({ ordered: name === "ol", index: 0 });
+        continue;
+      }
+      if (tk.t === "close" && (name === "ul" || name === "ol")) {
+        flushLine();
+        listStack.pop();
+        if (!listStack.length) out.push("");
+        continue;
+      }
+      if (tk.t === "open" && name === "li") {
+        inLi++;
+        flushLine();
+        var top = listStack[listStack.length - 1];
+        var marker = top && top.ordered ? (++top.index) + ". " : "- ";
+        var pad = "";
+        for (var q = 0; q < listStack.length - 1; q++) pad += listStack[q].ordered ? "   " : "  ";
+        buf += pad + marker;
+        continue;
+      }
+      if (tk.t === "close" && name === "li") { flushLine(); inLi = Math.max(0, inLi - 1); continue; }
+      if (inLi && (name === "p" || name === "div") && (tk.t === "open" || tk.t === "close")) continue;
+      if (tk.t === "open" && name === "table") { blank(); table = { rows: [] }; continue; }
+      if (tk.t === "close" && name === "table") {
+        flushTable();
+        continue;
+      }
+      if (table && tk.t === "open" && name === "tr") { row = []; continue; }
+      if (table && tk.t === "close" && name === "tr") { if (row) { table.rows.push(row); row = null; } continue; }
+      if (table && tk.t === "open" && (name === "td" || name === "th")) { buf = ""; cell = true; continue; }
+      if (table && tk.t === "close" && (name === "td" || name === "th")) {
+        if (row) row.push(buf.replace(/\s+/g, " ").trim());
+        buf = "";
+        cell = null;
+        continue;
+      }
+      if (BLOCK.test(name) && (tk.t === "open" || tk.t === "close")) {
+        if (tk.t === "open") blank(); else { flushLine(); out.push(""); }
+        continue;
+      }
+      if (tk.t === "close" && (name === "p" || name === "div")) { flushLine(); out.push(""); continue; }
+    }
+    if (pre) { out.push("```"); if (pre.text.trim()) out.push(pre.text.replace(/^\n|\n$/g, "")); out.push("```"); }
+    if (table) flushTable();
+    flushLine();
+
+    function flushTable() {
+      var rows = table.rows.filter(function (r) { return r.length; });
+      table = null;
+      if (!rows.length) return;
+      var width = Math.max.apply(null, rows.map(function (r) { return r.length; }));
+      var lines = [];
+      for (var ri = 0; ri < rows.length; ri++) {
+        var cellsOut = [];
+        for (var ci = 0; ci < width; ci++) cellsOut.push((rows[ri][ci] || "").replace(/\|/g, "\\|"));
+        lines.push("| " + cellsOut.join(" | ") + " |");
+        if (ri === 0) lines.push("|" + new Array(width + 1).join(" --- |"));
+      }
+      out.push(lines.join("\n"));
+      out.push("");
+    }
+
+    var md = out.join("\n").replace(/\n{3,}/g, "\n\n").replace(/[ \t]+\n/g, "\n");
+    return md.replace(/^\n+/, "").replace(/\s+$/, "") + "\n";
+  }
+
+  Md.fromHtml = function (html) {
+    try { return fromHtml(html); }
+    catch (e) {
+      // A page this scanner cannot follow comes back as text, not as half a page.
+      return decodeEntities(String(html == null ? "" : html).replace(/<[^>]*>/g, " ")).replace(/\s+/g, " ").trim() + "\n";
+    }
   };
 
   /* ---------- DOM ---------- */

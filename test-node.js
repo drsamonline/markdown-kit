@@ -154,5 +154,49 @@ ok("blocks exposes the parse", b.length === 3 && b[0].type === "heading" && b[2]
 ok("slug is stable", Md.slug("Hello, World!") === "hello-world");
 ok("slug drops punctuation", Md.slug("a & b") === "a--b" || Md.slug("a & b").indexOf("&") === -1);
 
+
+/* ---------- ingest: HTML → Markdown (Md.fromHtml) ---------- */
+/* The kit owned the way out and not the way in. Each check is a shape a
+   half-parser gets wrong: a link label, a nested list, a table cell, a fence,
+   and a tag inside a script that must not survive as text. */
+const md = (h) => Md.fromHtml(h);
+ok("h1 becomes #", md("<h1>Title</h1>").trim() === "# Title");
+ok("h3 becomes ###", md("<h3>Deep</h3>").trim() === "### Deep");
+ok("strong", md("<p><strong>bold</strong></p>").indexOf("**bold**") !== -1);
+ok("em", md("<p><em>it</em></p>").indexOf("_it_") !== -1);
+ok("del", md("<p><del>gone</del></p>").indexOf("~~gone~~") !== -1);
+ok("link keeps its label", md('<p><a href="https://a.b">the label</a></p>').indexOf("[the label](https://a.b)") !== -1);
+ok("an unsafe href becomes text", md('<p><a href="javascript:alert(1)">bad</a></p>').indexOf("](") === -1);
+ok("image", md('<img src="/a.png" alt="A">').indexOf("![A](/a.png)") !== -1);
+ok("unordered list", md("<ul><li>one</li><li>two</li></ul>").indexOf("- one") !== -1);
+ok("ordered list counts", md("<ol><li>a</li><li>b</li></ol>").indexOf("2. b") !== -1);
+ok("nested list is indented", md("<ul><li>a<ul><li>b</li></ul></li></ul>").indexOf("  - b") !== -1);
+ok("fence keeps its language", md('<pre><code class="language-js">let x = 1;</code></pre>').indexOf("```js") !== -1);
+ok("fence keeps its body", md("<pre><code>a&lt;b</code></pre>").indexOf("a<b") !== -1);
+ok("table becomes pipes", md("<table><tr><th>A</th><th>B</th></tr><tr><td>1</td><td>2</td></tr></table>").indexOf("| A | B |") !== -1);
+ok("table separator row", md("<table><tr><td>1</td></tr></table>").indexOf("| --- |") !== -1);
+ok("blockquote", md("<blockquote><p>q</p></blockquote>").indexOf("> q") !== -1);
+ok("hr", md("<p>a</p><hr><p>b</p>").indexOf("---") !== -1);
+ok("script is dropped", md("<p>a</p><script>alert(1)</script>").indexOf("alert") === -1);
+ok("style is dropped", md("<style>.a{color:red}</style><p>b</p>").indexOf("color") === -1);
+ok("nav is dropped", md("<nav><a href='/x'>home</a></nav><p>body</p>").indexOf("home") === -1);
+ok("entities decode", md("<p>a &amp; b &mdash; c</p>").indexOf("a & b — c") !== -1);
+ok("comment is dropped", md("<p>a</p><!-- hidden --><p>b</p>").indexOf("hidden") === -1);
+ok("text outside tags survives", md("plain <b>bold</b> text").indexOf("**bold**") !== -1);
+ok("attribute quotes do not end the tag", md('<p><a href="a>b">x</a></p>').indexOf('">') === -1 && md('<p><a href="a>b">x</a></p>').indexOf("x") !== -1);
+
+/* round trip: what the kit renders, the kit can read back */
+const doc = "# Head\n\nSome **bold** text.\n\n- one\n- two\n\n> quoted\n\n```js\nlet x = 1;\n```\n";
+const back = Md.fromHtml(Md.render(doc));
+ok("round trip keeps the heading", back.indexOf("# Head") !== -1);
+ok("round trip keeps the bold", back.indexOf("**bold**") !== -1);
+ok("round trip keeps the list", back.indexOf("- one") !== -1 && back.indexOf("- two") !== -1);
+ok("round trip keeps the quote", back.indexOf("> quoted") !== -1);
+ok("round trip keeps the fence", back.indexOf("```js") !== -1 && back.indexOf("let x = 1;") !== -1);
+ok("round trip is stable", Md.fromHtml(Md.render(back)).trim() === back.trim());
+
+/* a document the scanner cannot follow is text, not half a page */
+ok("broken html still yields text", md("<p>a<b>c").indexOf("a") !== -1);
+
 console.log("\n" + pass + " passed, " + fail + " failed");
 process.exit(fail ? 1 : 0);
