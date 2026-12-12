@@ -1,4 +1,25 @@
 # Changelog
+## 1.2.0 — 2026-12-12
+### Added
+- **`Md.diagram(language, renderer)`** — a fenced block whose language has a registered
+  renderer becomes that renderer's output in a `<figure data-source="…">` instead of a
+  `<pre>`. The kit draws nothing (lini's compiler is Rust/WASM and belongs to whoever
+  has it); it owns the hook, the fallbacks and the source attribute. A renderer that
+  throws or returns nothing leaves the code block in place.
+
+### Fixed
+- **A document whose last block is a closed fence came out mangled through
+  `Md.stream()`**: the fence markers printed as text and the code as inline code
+  (`<p>``<code>js…`), because `safeSplit` treated any tail after the last blank line as
+  still-being-written. A closed fence is a finished block, with or without a blank line
+  after it, and so is a document that is nothing but one fence. Found by the diagram
+  tests, which stream a fenced block and check what comes out.
+
+### Verified
+- 137 assertions (123 before): the hook's fallbacks (no renderer, a throwing renderer,
+  an empty result, unregistering, a non-function), the source attribute, other
+  languages untouched, and the two stream cases that were broken.
+
 ## 1.1.0 — 2026-12-12
 ### Added
 - `Md.fromHtml(html)` — HTML to Markdown. The kit owned the way out of markdown and not the

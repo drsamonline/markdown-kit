@@ -198,5 +198,44 @@ ok("round trip is stable", Md.fromHtml(Md.render(back)).trim() === back.trim());
 /* a document the scanner cannot follow is text, not half a page */
 ok("broken html still yields text", md("<p>a<b>c").indexOf("a") !== -1);
 
+
+/* ---------- diagram blocks ---------- */
+/* The kit does not draw: a consumer registers a renderer for a fence language. The
+   cases that matter are the fallbacks — no renderer, a renderer that throws, a
+   renderer that returns nothing — because a diagram must never cost the document. */
+const src = "```lini\na -> b\n```";
+ok("without a renderer the block is code", Md.render(src).indexOf("<pre><code") === 0);
+ok("the language is on the code element", Md.render(src).indexOf('class="language-lini"') > 0);
+
+Md.diagram("lini", function (text) { return "<svg>" + text + "</svg>"; });
+const drawn = Md.render(src);
+ok("a registered renderer replaces the code block", drawn.indexOf('<figure class="md-diagram') === 0);
+ok("the figure carries the language", drawn.indexOf("md-diagram-lini") > 0);
+ok("the renderer receives the source", drawn.indexOf("<svg>a -> b</svg>") > 0);
+ok("the source is kept on the element", drawn.indexOf('data-source="a -&gt; b"') > 0);
+ok("other languages are untouched", Md.render("```js\nlet a = 1;\n```").indexOf("<pre><code") === 0);
+ok("the registry is listable", Md.diagramLanguages().indexOf("lini") !== -1);
+
+Md.diagram("lini", function () { throw new Error("renderer exploded"); });
+ok("a throwing renderer falls back to code", Md.render(src).indexOf("<pre><code") === 0);
+
+Md.diagram("lini", function () { return ""; });
+ok("an empty result falls back to code", Md.render(src).indexOf("<pre><code") === 0);
+
+Md.diagram("lini", null);
+ok("a language can be unregistered", Md.render(src).indexOf("<pre><code") === 0);
+ok("and leaves the list", Md.diagramLanguages().indexOf("lini") === -1);
+ok("a renderer that is not a function is refused", (function () {
+  try { Md.diagram("x", 42); return false; } catch (e) { return true; }
+})());
+
+/* a diagram block inside a streamed document still renders once the fence closes */
+Md.diagram("lini", function (text) { return "<svg>" + text + "</svg>"; });
+const s5 = Md.stream();
+s5.push("```lini\na -> b");
+const mid = s5.push("\n```\n");
+ok("a streamed diagram renders when the fence closes", mid.html.indexOf("md-diagram-lini") > 0);
+Md.diagram("lini", null);
+
 console.log("\n" + pass + " passed, " + fail + " failed");
 process.exit(fail ? 1 : 0);

@@ -28,6 +28,26 @@
   "use strict";
   var Md = { version: "1.1.0" };
 
+  /* ---------- diagrams ---------- */
+  /* A fenced block whose language has a registered renderer becomes that renderer's
+     output instead of a <pre>. The kit does not draw anything: lini, mermaid, a
+     graphviz service — whichever the consumer has — registers itself here, and the
+     block's source is handed over as text.
+     
+     Two rules, both about not lying to the reader. A renderer that throws leaves the
+     code block in place, because a broken diagram must not take the document with it.
+     And the source is always kept in a data attribute, so a reader can see what
+     produced the picture. */
+  var DIAGRAMS = {};
+  Md.diagram = function (language, renderer) {
+    var key = String(language || "").toLowerCase();
+    if (renderer == null) { delete DIAGRAMS[key]; return Md; }
+    if (typeof renderer !== "function") throw new TypeError("a diagram renderer must be a function");
+    DIAGRAMS[key] = renderer;
+    return Md;
+  };
+  Md.diagramLanguages = function () { return Object.keys(DIAGRAMS); };
+
   /* ---------- escaping ---------- */
   var ESC = { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" };
   Md.escape = function (s) {
@@ -241,6 +261,24 @@
   }
 
   /* ---------- rendering ---------- */
+  /* A fenced block: a diagram when its language has a renderer, code otherwise. */
+  function codeBlock(n) {
+    var lang = String(n.lang || "").toLowerCase();
+    var renderer = DIAGRAMS[lang];
+    var fallback = "<pre><code" + (n.lang ? ' class="language-' + Md.escape(n.lang) + '"' : "") + ">" +
+      Md.escape(n.text) + "</code></pre>";
+    if (!renderer) return fallback;
+    try {
+      var out = renderer(n.text, { language: lang });
+      if (out == null || out === "") return fallback;
+      return '<figure class="md-diagram md-diagram-' + Md.escape(lang) + '" data-source="' +
+        Md.escape(n.text) + '">' + String(out) + "</figure>";
+    } catch (e) {
+      /* the document survives a renderer that does not */
+      return fallback;
+    }
+  }
+
   function renderNodes(nodes) {
     return nodes.map(renderNode).join("\n");
   }
@@ -252,8 +290,7 @@
       case "para":
         return "<p>" + inline(n.text) + "</p>";
       case "code":
-        return "<pre><code" + (n.lang ? ' class="language-' + Md.escape(n.lang) + '"' : "") + ">" +
-          Md.escape(n.text) + "</code></pre>";
+        return codeBlock(n);
       case "hr":
         return "<hr>";
       case "quote":
@@ -336,6 +373,21 @@
      Markdown shows a broken parse for one frame - a list item that is briefly
      just a dash. So: everything up to the last safe boundary is parsed as
      Markdown, and the tail that could still change is shown as text. */
+  var TAIL_IS_CLOSED_FENCE = /^\s*```/;
+
+  /* True when the text opens one fence and closes it again. */
+  function closedFence(text) {
+    var lines = String(text).split("\n");
+    var open = null;
+    for (var i = 0; i < lines.length; i++) {
+      var f = FENCE.exec(lines[i]);
+      if (!f) continue;
+      if (open === null) open = f[2];
+      else if (f[2] === open) return true;
+    }
+    return false;
+  }
+
   function safeSplit(src) {
     var s = String(src);
     var lines = s.split("\n");
@@ -368,11 +420,22 @@
     }
     var lastBlank = s.lastIndexOf("\n\n");
     if (lastBlank === -1) {
+      /* a whole document that is one closed fence is finished, not half-written */
+      if (closedFence(s)) return { html: renderNodes(parseBlocks(s)), complete: true };
       /* one block, still being written: show it as text, not as a half parse */
       return { html: s.trim() ? "<p>" + inline(s.trim()) + "</p>" : "", complete: false };
     }
     var done = s.slice(0, lastBlank + 2);
     var tail = s.slice(lastBlank + 2);
+
+    /* A fence that is CLOSED is a finished block, whether or not a blank line
+       follows it. The tail used to be rendered as inline text, so a document whose
+       last block is a code fence came out as ``<p>``<code>js…`` — the fence markers
+       printed as text and the code as inline code. Found by the diagram tests, which
+       stream a fenced block and check what comes out. */
+    if (TAIL_IS_CLOSED_FENCE.test(tail) && closedFence(tail)) {
+      return { html: renderNodes(parseBlocks(s)), complete: true };
+    }
     return {
       html: renderNodes(parseBlocks(done)) + (tail.trim() ? "\n<p>" + inline(tail.trim()) + "</p>" : ""),
       complete: false

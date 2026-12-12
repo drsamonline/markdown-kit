@@ -44,6 +44,11 @@ s.done();                                     // render the finished buffer, the
 - **`Md.scale(opts)`** — the two type scales from the Go source: documents at 16px with
   headings growing to 2.5×, chat at 14px with headings barely larger, and the heading room
   curve
+- **`Md.diagram(language, renderer)`** — a fenced block whose language has a renderer
+  becomes that renderer's output inside a `<figure>` instead of a `<pre>`, with the
+  source kept in `data-source`. The kit draws nothing: lini, mermaid, anything the
+  consumer has registers itself. A renderer that throws or returns nothing leaves the
+  code block in place, so a broken diagram never costs the document
 - **`Md.toDom(src)`** — a guarded DOM helper, `null` in Node
 - **`Md.fromHtml(html)`** — the way IN: headings, paragraphs, bold/italic/strike, links and
   images (unsafe URLs become text), nested lists, tables, blockquotes, code fences with their
@@ -59,7 +64,7 @@ and the kits cannot have dependencies.
 
 ```
 node test-node.js
-123 passed, 0 failed
+137 passed, 0 failed
 ```
 
 The tests cover every block and inline construct, the sanitiser (a `javascript:` link and a
