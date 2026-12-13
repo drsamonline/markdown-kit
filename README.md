@@ -2,7 +2,7 @@
 
 <!-- visual:start -->
 <p align="center">
-  <img src="assets/readme/card.svg" alt="markdown-kit — Markdown to HTML with a streaming reveal: render what is finished and hold back what could still change, so model output never flashes a broken parse." width="100%">
+  <img src="assets/readme/card.svg" alt="markdown-kit: Markdown to HTML with a streaming reveal: render what is finished and hold back what could still change, so model output never flashes a broken parse." width="100%">
 </p>
 <!-- visual:end -->
 
